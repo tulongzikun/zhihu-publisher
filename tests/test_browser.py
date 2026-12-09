@@ -1,0 +1,63 @@
+"""Offline desktop login and platform launch checks."""
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+from zhihu_publisher.browser import (
+    ZhihuError, _browser_args, _interactive_login, _user_agent, login,
+)
+
+
+class DesktopLoginTests(unittest.TestCase):
+    @patch("zhihu_publisher.browser._interactive_login")
+    def test_headed_login_uses_desktop_flow_without_cookie(self, interactive: MagicMock) -> None:
+        interactive.return_value = {"ok": True, "user": {"id": "me"}}
+        self.assertEqual(login(headed=True)["user"]["id"], "me")
+        interactive.assert_called_once_with()
+        with self.assertRaises(ZhihuError):
+            login(headed=True, z_co="cookie")
+
+    @patch("zhihu_publisher.browser.platform.system", return_value="Windows")
+    def test_windows_launch_omits_linux_only_flags(self, _system: MagicMock) -> None:
+        args = _browser_args()["args"]
+        self.assertNotIn("--no-sandbox", args)
+        self.assertNotIn("--disable-dev-shm-usage", args)
+        browser = MagicMock(version="143.0.0.0")
+        agent = _user_agent(browser)
+        self.assertIn("Windows NT 10.0", agent)
+        self.assertIn("Chrome/143.0.0.0", agent)
+        self.assertNotIn("HeadlessChrome", agent)
+
+    @patch("zhihu_publisher.browser.print")
+    @patch("zhihu_publisher.browser.is_logged_in")
+    @patch("zhihu_publisher.browser.make_context")
+    @patch("zhihu_publisher.browser.sync_playwright")
+    def test_desktop_login_saves_only_after_session_verification(
+        self, sync_playwright: MagicMock, make_context: MagicMock,
+        is_logged_in: MagicMock, _print: MagicMock
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            context = MagicMock()
+            make_context.return_value = context
+            page = context.new_page.return_value
+            page.is_closed.return_value = False
+            sync_playwright.return_value.__enter__.return_value = MagicMock()
+            is_logged_in.side_effect = [
+                (False, {"status": 401}),
+                (True, {"id": "me", "name": "Test"}),
+            ]
+            session_file = Path(tmp) / "state" / "session.json"
+            with patch("zhihu_publisher.browser.cfg.STATE_DIR", session_file.parent), \
+                 patch("zhihu_publisher.browser.cfg.SESSION_FILE", session_file):
+                result = _interactive_login(timeout_s=10)
+            self.assertEqual(result["user"]["id"], "me")
+            self.assertEqual(is_logged_in.call_count, 2)
+            context.storage_state.assert_called_once_with(path=str(session_file))
+            context.close.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()

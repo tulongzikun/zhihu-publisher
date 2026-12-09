@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+*.pyc
+state/
+*.log
+articles/**
+!articles/.gitkeep
+article-map.json
