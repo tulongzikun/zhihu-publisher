@@ -172,5 +172,41 @@ class PersistedTitleTests(unittest.TestCase):
         self.assertEqual(_await_title(_TitleInput([""]), timeout_s=0), "")
 
 
+class ColdStartWarmUpTests(unittest.TestCase):
+    def test_update_warms_the_article_host_before_preflight(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "article.md"
+            source.write_text("# New title" + chr(10) + chr(10) + "New body." + chr(10),
+                              encoding="utf-8")
+            page = MagicMock()
+            context = MagicMock()
+            context.new_page.return_value = page
+            cm = MagicMock()
+            cm.__enter__.return_value = context
+            order: list[str] = []
+
+            def preflight(*_args, **_kwargs):
+                order.append("preflight")
+                raise ZhihuError("stop after preflight")
+
+            def warm(*_args, **_kwargs):
+                order.append("warm_up")
+
+            patches = (
+                patch("zhihu_publisher.updater.open_publish_context", return_value=cm),
+                patch("zhihu_publisher.updater.warm_up", side_effect=warm),
+                patch("zhihu_publisher.updater._preflight", side_effect=preflight),
+            )
+            with patches[0], patches[1] as warm_up_mock, patches[2]:
+                with self.assertRaises(ZhihuError):
+                    update(str(source), "123", direct=True)
+
+            # A cold context answers 403 on the article host; the warm-up must
+            # run before the preflight request, not after it.
+            self.assertEqual(order, ["warm_up", "preflight"])
+            self.assertEqual(
+                warm_up_mock.call_args.kwargs["url"], "https://zhuanlan.zhihu.com/p/123"
+            )
+
 if __name__ == "__main__":
     unittest.main()

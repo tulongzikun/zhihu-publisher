@@ -19,6 +19,7 @@ from .browser import (
     goto_settled,
     is_logged_in,
     open_publish_context,
+    warm_up,
 )
 from .markdown import CompiledArticle, compile_article
 from .publisher import (
@@ -218,6 +219,9 @@ def update(file: str, article_id: str, *, direct: bool = False,
 
     with open_publish_context(headless=headless) as context:
         page = context.new_page()
+        # Preflight's first request is an API call on the article host; a
+        # brand-new context answers 403 until that host has been visited once.
+        warm_up(context, url=_article_url(cfg.ARTICLE_URL, article_id))
         preflight = _preflight(context, page, article_id)
         editor = _first_visible(page, cfg.ARTICLE_EDITOR_SELECTORS, "target article editor")
         image_preupload = _preupload_images(context, article.image_urls)
