@@ -142,6 +142,7 @@ comment_mode: open            # open | review | closed
 ---
 
 正文……支持标题 / 列表 / 引用 / 代码块 / 链接 / 表格 / 远程图片（http(s)）。
+单独一行的 `---`（前后各留一个空行）会变成知乎的**分割线**，用于章节内的场景转场。
 ```
 
 - Title: `--title` > frontmatter `title` > first `# H1` (H1 is stripped from the body).
@@ -170,6 +171,10 @@ comment_mode: open            # open | review | closed
 - **Paste didn't take (editor empty / `unconfirmed`)** → the tool tries clipboard-write then a
   synthetic paste event; if both fail, run with a display (`--headed` under Xvfb) or check that
   the editor's Draft.js paste handler still accepts `text/html`.
+- **`403` on the first article navigation** → Zhihu's anti-bot shell answers 403 to the first
+  request in a fresh context even with a valid session, then 200 on the next one. The tool warms
+  the context up and retries such navigations, so a lone 403 in a log is not a failure; only a
+  persistent 403 (`blocked`) is.
 - **Playwright won't launch** → set `ZHIHU_CHROMIUM_PATH=/usr/bin/chromium-browser` to use the
   system browser instead of the bundled build.
 

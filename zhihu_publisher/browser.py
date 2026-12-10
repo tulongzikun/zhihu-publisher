@@ -14,7 +14,9 @@ from typing import Any
 from playwright.sync_api import (
     BrowserContext,
     Error as PlaywrightError,
+    Page,
     Playwright,
+    Response,
     sync_playwright,
 )
 
@@ -237,6 +239,44 @@ def _summarize_user(info: dict[str, Any]) -> dict[str, Any]:
     return {k: info.get(k) for k in ("id", "name", "headline", "url_token") if k in info}
 
 
+def warm_up(context: BrowserContext, *, url: str | None = None,
+            settle_ms: int = 1200) -> None:
+    """Absorb Zhihu's cold-start 403 with one throwaway same-context navigation.
+
+    On a brand-new context, the first navigation to zhuanlan.zhihu.com/p/<id>
+    answers 403 (anti-bot shell) even with a valid session; the next request in
+    the same context answers 200. The shell still renders the article, so this
+    is about the HTTP status the fail-safe gates check, not about content.
+    """
+    page = context.new_page()
+    try:
+        page.goto(url or cfg.HOME_URL, wait_until="domcontentloaded")
+        page.wait_for_timeout(settle_ms)
+    except PlaywrightError:
+        pass
+    finally:
+        page.close()
+
+
+def goto_settled(page: Page, url: str, *, wait_until: str = "domcontentloaded",
+                 attempts: int = 3, delay_ms: int = 900) -> Response | None:
+    """Navigate, retrying while Zhihu answers with its 403 anti-bot shell.
+
+    The first request for a zhuanlan article URL in a fresh context answers 403
+    even for a logged-in session (the shell still renders the page), and the
+    same URL answers 200 on a retry. Only GET navigations pass through here, so
+    retrying is safe to do before any write.
+    """
+    response: Response | None = None
+    for attempt in range(max(1, attempts)):
+        response = page.goto(url, wait_until=wait_until)
+        if response is not None and response.status != 403:
+            return response
+        if attempt + 1 < attempts:
+            page.wait_for_timeout(delay_ms)
+    return response
+
+
 def open_publish_context(*, headless: bool = True):
     """Context manager yielding an authenticated BrowserContext for publishing."""
     from contextlib import contextmanager
@@ -250,6 +290,7 @@ def open_publish_context(*, headless: bool = True):
     try:
         context = make_context(pw_cm, headless=headless,
                                storage_state=str(cfg.SESSION_FILE))
+        warm_up(context)
         ok, info = is_logged_in(context)
         if not ok:
             context.close()

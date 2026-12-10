@@ -8,7 +8,13 @@ from unittest.mock import MagicMock, patch
 
 from zhihu_publisher.browser import ZhihuError
 from zhihu_publisher.markdown import compile_article
-from zhihu_publisher.updater import _preflight, _read_public, normalize_article_id, update
+from zhihu_publisher.updater import (
+    _await_title,
+    _preflight,
+    _read_public,
+    normalize_article_id,
+    update,
+)
 
 
 class ArticleIdTests(unittest.TestCase):
@@ -141,6 +147,29 @@ class UpdateFlowTests(unittest.TestCase):
             True, public={"status": "confirmed", "article_id": "123"}
         )
         self.assertEqual(result["status"], "updated")
+
+
+class _TitleInput:
+    """Duck-typed Locator.input_value: replays a value sequence, then sticks."""
+
+    def __init__(self, values: list[str]) -> None:
+        self.values = list(values)
+        self.reads = 0
+
+    def input_value(self) -> str:
+        self.reads += 1
+        return self.values.pop(0) if len(self.values) > 1 else self.values[0]
+
+
+class PersistedTitleTests(unittest.TestCase):
+    def test_waits_for_the_editor_to_repopulate_instead_of_faking_a_lost_draft(self) -> None:
+        title = _TitleInput(["", "", "示例 标题"])
+        # _compact() drops inner whitespace, matching how titles are compared.
+        self.assertEqual(_await_title(title), "示例标题")
+        self.assertEqual(title.reads, 3)
+
+    def test_gives_up_and_returns_empty_when_the_title_never_arrives(self) -> None:
+        self.assertEqual(_await_title(_TitleInput([""]), timeout_s=0), "")
 
 
 if __name__ == "__main__":

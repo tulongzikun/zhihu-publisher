@@ -7,7 +7,8 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from zhihu_publisher.browser import (
-    ZhihuError, _browser_args, _interactive_login, _user_agent, login,
+    ZhihuError, _browser_args, _interactive_login, _user_agent, goto_settled, login,
+    warm_up,
 )
 
 
@@ -57,6 +58,65 @@ class DesktopLoginTests(unittest.TestCase):
             self.assertEqual(is_logged_in.call_count, 2)
             context.storage_state.assert_called_once_with(path=str(session_file))
             context.close.assert_called_once()
+
+
+class _Response:
+    def __init__(self, status: int) -> None:
+        self.status = status
+        self.ok = status < 400
+
+
+class _FakePage:
+    """Duck-typed Playwright Page: records navigations, replays canned responses."""
+
+    def __init__(self, statuses: list[int]) -> None:
+        self.statuses = list(statuses)
+        self.urls: list[str] = []
+        self.waits: list[int] = []
+        self.closed = False
+
+    def goto(self, url: str, *, wait_until: str = "domcontentloaded") -> _Response | None:
+        self.urls.append(url)
+        return _Response(self.statuses.pop(0)) if self.statuses else None
+
+    def wait_for_timeout(self, ms: int) -> None:
+        self.waits.append(ms)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _FakeContext:
+    def __init__(self, page: _FakePage) -> None:
+        self.page = page
+
+    def new_page(self) -> _FakePage:
+        return self.page
+
+
+class ColdStart403Tests(unittest.TestCase):
+    def test_goto_settled_retries_the_403_shell_then_succeeds(self) -> None:
+        page = _FakePage([403, 200])
+        response = goto_settled(page, "https://zhuanlan.zhihu.com/p/123", attempts=3, delay_ms=10)
+        self.assertEqual(response.status, 200)
+        self.assertEqual(len(page.urls), 2)
+        self.assertEqual(page.waits, [10])
+
+    def test_goto_settled_returns_last_response_when_all_attempts_are_403(self) -> None:
+        page = _FakePage([403, 403, 403])
+        response = goto_settled(page, "https://zhuanlan.zhihu.com/p/123", attempts=3, delay_ms=10)
+        self.assertEqual(response.status, 403)
+        self.assertEqual(len(page.urls), 3)
+        self.assertEqual(page.waits, [10, 10])
+
+    def test_warm_up_spends_one_throwaway_navigation_and_closes_the_page(self) -> None:
+        from zhihu_publisher import config as cfg
+
+        page = _FakePage([200])
+        warm_up(_FakeContext(page), settle_ms=5)
+        self.assertEqual(page.urls, [cfg.HOME_URL])
+        self.assertEqual(page.waits, [5])
+        self.assertTrue(page.closed)
 
 
 if __name__ == "__main__":

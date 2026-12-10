@@ -27,7 +27,12 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from playwright.sync_api import Locator, Page, TimeoutError as PWTimeout
+from playwright.sync_api import (
+    Error as PlaywrightError,
+    Locator,
+    Page,
+    TimeoutError as PWTimeout,
+)
 
 from . import config as cfg
 from .browser import BlockedError, open_publish_context, ZhihuError
@@ -446,9 +451,17 @@ def _click_publish(page: Page) -> dict[str, Any]:
         raise ZhihuError(f"No enabled publish button matching {cfg.PUBLISH_PRIMARY_TEXT}; "
                          "editor DOM may have changed.")
     page.wait_for_timeout(1000)
-    # If a settings/confirm dialog appeared, click its confirm button.
-    _click_text(page, cfg.PUBLISH_CONFIRM_TEXT)
-    return {"clicked_primary": True}
+    # If a settings/confirm dialog appeared, click its confirm button. The
+    # primary click can already submit and navigate, which destroys the JS
+    # execution context mid-evaluate; the outcome is decided by
+    # _verify_outcome, so that specific failure must not abort the run.
+    confirmed = False
+    try:
+        confirmed = _click_text(page, cfg.PUBLISH_CONFIRM_TEXT)
+    except PlaywrightError as exc:
+        if "Execution context was destroyed" not in str(exc):
+            raise
+    return {"clicked_primary": True, "clicked_confirm": confirmed}
 
 
 def _verify_outcome(page: Page, expected_title: str, timeout_ms: int) -> dict[str, Any]:

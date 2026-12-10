@@ -10,10 +10,16 @@ import time
 from typing import Any
 from urllib.parse import urlparse
 
-from playwright.sync_api import Page
+from playwright.sync_api import Locator, Page
 
 from . import config as cfg
-from .browser import BlockedError, ZhihuError, is_logged_in, open_publish_context
+from .browser import (
+    BlockedError,
+    ZhihuError,
+    goto_settled,
+    is_logged_in,
+    open_publish_context,
+)
 from .markdown import CompiledArticle, compile_article
 from .publisher import (
     _assert_not_blocked,
@@ -72,6 +78,21 @@ def _response_article_id(data: dict[str, Any]) -> str | None:
     return None
 
 
+def _await_title(title: Locator, *, timeout_s: float = 15.0) -> str:
+    """Read the title input, waiting for the editor to re-populate it.
+
+    The editor fills its inputs asynchronously after a reload, so an immediate
+    read can return "" and look like a lost draft. Polls until non-empty or
+    ``timeout_s`` elapses, then returns whatever is there.
+    """
+    deadline = time.monotonic() + timeout_s
+    while True:
+        value = _compact(title.input_value())
+        if value or time.monotonic() >= deadline:
+            return value
+        time.sleep(0.3)
+
+
 def _preflight(context: Any, page: Page, article_id: str) -> dict[str, Any]:
     """Require a published original and a readable edit draft for this exact ID."""
     public_url = _article_url(cfg.ARTICLE_URL, article_id)
@@ -89,7 +110,7 @@ def _preflight(context: Any, page: Page, article_id: str) -> dict[str, Any]:
         if not logged_in or str(author["id"]) != str(me.get("id")):
             raise ZhihuError("The target article is not owned by the logged-in account.")
 
-    response = page.goto(public_url, wait_until="domcontentloaded")
+    response = goto_settled(page, public_url)
     _assert_not_blocked(page, "read published article")
     if not response or not response.ok or not re.fullmatch(
         rf"https://{re.escape(cfg.PUBLISHED_HOST)}/p/{article_id}/?(?:[?#].*)?", page.url
@@ -102,7 +123,7 @@ def _preflight(context: Any, page: Page, article_id: str) -> dict[str, Any]:
     if _response_article_id(draft_data) != article_id:
         raise ZhihuError("Edit draft API did not confirm the requested article ID or edit access.")
 
-    page.goto(_article_url(cfg.ARTICLE_EDIT_URL, article_id), wait_until="domcontentloaded")
+    goto_settled(page, _article_url(cfg.ARTICLE_EDIT_URL, article_id))
     _assert_not_blocked(page, "open target editor")
     if not re.fullmatch(
         rf"https://{re.escape(cfg.PUBLISHED_HOST)}/p/{article_id}/edit/?(?:[?#].*)?", page.url
@@ -165,8 +186,7 @@ def _verify_public(context: Any, article: CompiledArticle, article_id: str,
     try:
         while time.monotonic() < deadline:
             try:
-                response = page.goto(_article_url(cfg.ARTICLE_URL, article_id),
-                                     wait_until="domcontentloaded")
+                response = goto_settled(page, _article_url(cfg.ARTICLE_URL, article_id))
                 _assert_not_blocked(page, "verify updated public article")
                 if response and response.ok:
                     page.wait_for_timeout(1000)
@@ -234,8 +254,10 @@ def update(file: str, article_id: str, *, direct: bool = False,
         ):
             result.update(status="unconfirmed", reason="edit draft reload left the requested article")
             return result
-        persisted_title = _compact(
-            _first_visible(page, cfg.ARTICLE_TITLE_SELECTORS, "saved title").input_value()
+        # The editor re-populates its fields asynchronously after a reload; reading
+        # the title input too early yields "" and fakes a failed persistence check.
+        persisted_title = _await_title(
+            _first_visible(page, cfg.ARTICLE_TITLE_SELECTORS, "saved title")
         )
         saved_editor = _first_visible(page, cfg.ARTICLE_EDITOR_SELECTORS, "saved body")
         persistence = _verify_editor(page, saved_editor, article, label="saved edit draft")
