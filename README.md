@@ -54,6 +54,22 @@ The Python code uses `pathlib` for temporary upload paths and a User-Agent match
 the host OS and launched Chromium version. The actual Zhihu editor flow still needs
 a Windows smoke test with the account that owns the target article.
 
+## Fetch a fresh `z_c0` with a script
+
+`scripts/get_z_c0.py` opens a real browser window, waits for you to sign in on
+Zhihu (up to `--timeout` seconds, default 300), saves the session to
+`state/session.json`, and prints the new `z_c0` on stdout:
+
+```bash
+.venv/Scripts/python.exe scripts/get_z_c0.py            # Windows
+.venv/bin/python scripts/get_z_c0.py                     # macOS / Linux
+python scripts/get_z_c0.py --timeout 600 > z_c0.txt      # when you need more time
+```
+
+The `# logged in as ...` line goes to stderr, so `> z_c0.txt` captures only the
+token. That token is a credential: it grants access to the account, so do not
+commit it, paste it into issues, or keep it in shell history longer than needed.
+
 ## Cookie login on a headless host
 
 On a host without a display, provide a session cookie from a browser where you

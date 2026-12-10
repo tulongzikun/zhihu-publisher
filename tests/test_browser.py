@@ -7,8 +7,8 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from zhihu_publisher.browser import (
-    ZhihuError, _browser_args, _interactive_login, _user_agent, goto_settled, login,
-    warm_up,
+    NotLoggedInError, ZhihuError, _browser_args, _interactive_login, _user_agent,
+    goto_settled, login, session_z_c0, warm_up,
 )
 
 
@@ -17,7 +17,7 @@ class DesktopLoginTests(unittest.TestCase):
     def test_headed_login_uses_desktop_flow_without_cookie(self, interactive: MagicMock) -> None:
         interactive.return_value = {"ok": True, "user": {"id": "me"}}
         self.assertEqual(login(headed=True)["user"]["id"], "me")
-        interactive.assert_called_once_with()
+        interactive.assert_called_once_with(timeout_s=300)
         with self.assertRaises(ZhihuError):
             login(headed=True, z_co="cookie")
 
@@ -117,6 +117,32 @@ class ColdStart403Tests(unittest.TestCase):
         self.assertEqual(page.urls, [cfg.HOME_URL])
         self.assertEqual(page.waits, [5])
         self.assertTrue(page.closed)
+
+
+class SessionCookieTests(unittest.TestCase):
+    def test_reads_z_c0_from_the_saved_session(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / "session.json"
+            state.write_text(
+                '{"cookies": [{"name": "d_c0", "value": "dev"}, '
+                '{"name": "z_c0", "value": "token"}]}',
+                encoding="utf-8",
+            )
+            with patch("zhihu_publisher.browser.cfg.SESSION_FILE", state):
+                self.assertEqual(session_z_c0(), "token")
+
+    def test_missing_session_and_missing_cookie_raise(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = Path(tmp) / "absent.json"
+            with patch("zhihu_publisher.browser.cfg.SESSION_FILE", missing):
+                with self.assertRaises(NotLoggedInError):
+                    session_z_c0()
+            no_cookie = Path(tmp) / "no-cookie.json"
+            no_cookie.write_text('{"cookies": [{"name": "d_c0", "value": "dev"}]}',
+                                 encoding="utf-8")
+            with patch("zhihu_publisher.browser.cfg.SESSION_FILE", no_cookie):
+                with self.assertRaises(NotLoggedInError):
+                    session_z_c0()
 
 
 if __name__ == "__main__":

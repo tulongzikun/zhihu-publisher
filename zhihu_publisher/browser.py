@@ -170,12 +170,12 @@ def is_logged_in(context: BrowserContext) -> tuple[bool, dict[str, Any]]:
 
 def login(*, z_co: str | None = None, d_co: str | None = None,
           cookie_header: str | None = None, cookie_file: str | None = None,
-          headed: bool = False) -> dict[str, Any]:
+          headed: bool = False, timeout_s: int = 300) -> dict[str, Any]:
     """Authenticate through supplied cookies or an interactive desktop browser."""
     if headed:
         if any((z_co, d_co, cookie_header, cookie_file)):
             raise ZhihuError("Use --headed for interactive login, or supply cookies without --headed.")
-        return _interactive_login()
+        return _interactive_login(timeout_s=timeout_s)
     cookies = collect_login_cookies(z_co=z_co, d_co=d_co, cookie_header=cookie_header,
                                     cookie_file=cookie_file)
     with sync_playwright() as pw:
@@ -205,7 +205,7 @@ def _interactive_login(timeout_s: int = 300) -> dict[str, Any]:
         try:
             page = context.new_page()
             page.goto(cfg.HOME_URL, wait_until="domcontentloaded")
-            print("Log in in the opened Zhihu browser window; waiting up to 5 minutes.",
+            print(f"Log in in the opened Zhihu browser window; waiting up to {timeout_s} seconds.",
                   file=sys.stderr)
             deadline = time.monotonic() + timeout_s
             while time.monotonic() < deadline:
@@ -217,9 +217,20 @@ def _interactive_login(timeout_s: int = 300) -> dict[str, Any]:
                     context.storage_state(path=str(cfg.SESSION_FILE))
                     return {"ok": True, "user": _summarize_user(info)}
                 page.wait_for_timeout(2000)
-            raise NotLoggedInError("Interactive login timed out after 5 minutes.")
+            raise NotLoggedInError(f"Interactive login timed out after {timeout_s} seconds.")
         finally:
             context.close()
+
+
+def session_z_c0() -> str:
+    """Return the z_c0 cookie of the saved session, or raise if it is missing."""
+    if not cfg.SESSION_FILE.exists():
+        raise NotLoggedInError(f"no session file at {cfg.SESSION_FILE}; run `login --headed` first.")
+    data = json.loads(cfg.SESSION_FILE.read_text(encoding="utf-8"))
+    for cookie in data.get("cookies", []):
+        if cookie.get("name") == "z_c0" and cookie.get("value"):
+            return str(cookie["value"])
+    raise NotLoggedInError("the saved session has no z_c0 cookie; re-run `login --headed`.")
 
 
 def status() -> dict[str, Any]:
