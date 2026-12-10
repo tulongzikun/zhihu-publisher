@@ -470,13 +470,22 @@ def _verify_outcome(page: Page, expected_title: str, timeout_ms: int) -> dict[st
     deadline = time.monotonic() + timeout_ms / 1000.0
     last: dict[str, Any] = {}
     while time.monotonic() <= deadline:
-        state = page.evaluate(
-            """() => ({
-                url: location.href,
-                documentTitle: document.title,
-                heading: (document.querySelector('article h1, main h1, h1') || {}).innerText || '',
-            })"""
-        )
+        try:
+            state = page.evaluate(
+                """() => ({
+                    url: location.href,
+                    documentTitle: document.title,
+                    heading: (document.querySelector('article h1, main h1, h1') || {}).innerText || '',
+                })"""
+            )
+        except PlaywrightError as exc:
+            # The confirm click can still be navigating; the old document's
+            # JS context is gone, so re-read the new document next round
+            # instead of aborting a publish that already went through.
+            if "Execution context was destroyed" not in str(exc):
+                raise
+            page.wait_for_timeout(cfg.PUBLISH_POLL_MS)
+            continue
         last = state
         try:
             parsed = re.match(r"https?://([^/]+)/p/(\d+)/?(?:[?#].*)?$", state["url"])
