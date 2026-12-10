@@ -51,8 +51,9 @@ the saved session. Cookie login also works on Windows. The session remains in
 in shell arguments, while mapping paths use `/` for portability.
 
 The Python code uses `pathlib` for temporary upload paths and a User-Agent matching
-the host OS and launched Chromium version. The actual Zhihu editor flow still needs
-a Windows smoke test with the account that owns the target article.
+the host OS and launched Chromium version. The `publish` and `update` flows have
+been exercised end to end on Windows 11 with Python 3.12 against a real column
+article, including the editor's cold-start 403 handling.
 
 ## Fetch a fresh `z_c0` with a script
 
@@ -194,6 +195,17 @@ comment_mode: open            # open | review | closed
 - **Playwright won't launch** → set `ZHIHU_CHROMIUM_PATH=/usr/bin/chromium-browser` to use the
   system browser instead of the bundled build.
 
+## Tests
+
+The suite is offline (`unittest`, no network) and covers Markdown compilation,
+cookie parsing, the editor verification gates, the cold-start warm-up retry and
+the update flow:
+
+```bash
+PYTHONPATH=. .venv/Scripts/python.exe -m unittest discover -s tests   # Windows
+PYTHONPATH=. .venv/bin/python -m unittest discover -s tests            # macOS / Linux
+```
+
 ## Calling from Claude Code
 
 `SKILL.md` wraps this as a `zhihu-publish` skill. Stage before publishing, read the JSON
@@ -209,6 +221,7 @@ zhihu_publisher/
   publisher.py   fill title, paste, verify editor, topics, publish, verify outcome
   updater.py     target ownership/edit checks, draft update, public-page verification
   cli.py         login / status / publish / update  (JSON output)
+scripts/get_z_c0.py  interactive browser login that prints a fresh z_c0
 SKILL.md         Claude Code skill wrapper
 run.sh           Unix venv wrapper
 run.cmd          Windows Command Prompt / PowerShell wrapper
